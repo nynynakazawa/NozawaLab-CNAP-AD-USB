@@ -3,7 +3,7 @@
 このディレクトリでは、通常はこれだけで動きます。
 
 ```bash
-cd "/Users/nakazawa/Desktop/Nozawa Lab/RealTime-IBI-BP/CNAP"
+cd /Users/nakazawa/Desktop/Nozawa Lab/RealTime-IBI&BP/CNAP
 python realtime_capture.py
 ```
 

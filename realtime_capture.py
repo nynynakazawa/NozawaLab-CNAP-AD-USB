@@ -9,8 +9,10 @@ from dataclasses import asdict, dataclass
 from datetime import datetime
 import os
 from pathlib import Path
+import signal
 import shutil
 import statistics
+import subprocess
 import sys
 import time
 from typing import Any
@@ -34,6 +36,56 @@ CO_OFFSET_LPM = 1.0
 
 TUSBAdapio = None
 TUSBAdapioError = RuntimeError
+
+
+def kill_stale_realtime_capture_processes(current_pid: int) -> None:
+    try:
+        result = subprocess.run(
+            ["ps", "-axo", "pid=,command="],
+            check=True,
+            text=True,
+            capture_output=True,
+        )
+    except Exception:
+        return
+
+    target_marker = str(Path(__file__).resolve())
+    stale_pids: list[int] = []
+    for line in result.stdout.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        pid_text, _, command = line.partition(" ")
+        try:
+            pid = int(pid_text)
+        except ValueError:
+            continue
+        if pid == current_pid:
+            continue
+        if "realtime_capture.py" not in command:
+            continue
+        if target_marker not in command:
+            continue
+        stale_pids.append(pid)
+
+    for pid in stale_pids:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            continue
+
+    if stale_pids:
+        time.sleep(1.0)
+
+    for pid in stale_pids:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            continue
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            continue
 
 
 @dataclass(frozen=True)
@@ -622,6 +674,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     root = Path(__file__).resolve().parent
+    kill_stale_realtime_capture_processes(os.getpid())
 
     device: TUSBAdapio | None = None
     try:
