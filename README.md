@@ -71,6 +71,38 @@ CNAP の計測開始前は `waiting for active waveform` のままで、CSV の�
 1. **CNAP 画面値と照合する**: 通常記録を走らせながら、寒冷昇圧や握力負荷などで血圧を動かします。CNAP 画面の SYS/DIA と、その時刻の raw を数か所で記録します。raw は、通常記録なら `<session>_raw.csv` の `sys_raw` / `dia_raw`、`diagnose` なら `<id>_raw_channels.csv` の `ch1_raw`（SYS）/ `ch0_raw`（DIA）です（いまの配線の場合）。画面は数拍の平均を表示していることがあるので、値が数秒安定している場面を選びます。
 2. **既知の電圧を入れる**: **CNAP のケーブルを分圧基板から外してから**、分圧基板の入力（CNAP ケーブルをつないでいた端子）と GND の間に、電圧計で確かめた直流電圧（例: -4、-2、0、+2、+4 V）を入れます。CNAP の出力をつないだまま電圧を入れてはいけません（電圧源どうしがぶつかります）。`diagnose` で raw を読み、CNAP の各 Analog Out の「mmHg と V の対応」（CNAP の設定画面で確認）を使って電圧を mmHg に直してから、`points` に書きます。
 
+### 補助スクリプト（calibration_helper.py）
+
+画面値と時刻の書き取り、raw 値の取り出し、校正ファイルの作成をまとめて行います。記録プログラムとは別のターミナルで動かします。AD 変換器は使いません。
+
+```bash
+# 1. 記録（校正なし）を始める
+python realtime_capture.py --session-id calib_YYYYMMDD --bp-wave-index 2 --sys-index 1 --dia-index 0 \
+  --map-index 3 --co-index 4 --mean-source sys-dia --activity-min-std-raw 1.0 --activity-min-range-raw 4.0
+
+# 2. 別のターミナルで印を付ける。画面が安定したら Enter、続けて「SYS DIA メモ」を入力
+python calibration_helper.py mark --session calib_YYYYMMDD
+
+# 3. 記録を止めたあと、校正ファイルを作る（--check の印は校正に使わず確認に回す）
+python calibration_helper.py build --session calib_YYYYMMDD --check 5 --out calibration_YYYYMMDD.json
+
+# 4. --calibration を付けて確認の記録を取り、2. と同じく印を付けてから比べる
+python calibration_helper.py verify --session calibcheck_YYYYMMDD --calibration calibration_YYYYMMDD.json
+```
+
+- 印は `captures/<session>/<session>_screen_marks.csv` に保存されます。時刻は Enter を押した瞬間のもので、値を打ち込む時間は含みません。時刻を記録するときは Enter だけを押します（文字を入れると受け付けません）。
+- `build` は、各印の前後 2.5 秒（計 5 秒）の raw 値の中央値を使います。次の印は使いません。
+  - 5 秒間の幅が 10 count を超える（値が動いている）
+  - 前後どちらかの半分でサンプルが 8 割未満、読み取りの欠落がある、波形が止まっていた時間を含む、記録の区切りをまたぐ
+  - SYS の raw が DIA の raw 以下（ケーブルの入れ違いか CNAP の出力設定の誤り）
+- 次のときは止まります: 印どうしが 5 秒未満しか離れていない（同じ区間を二度数えるので、`--exclude` でどちらかを外す）、記録の時間の外に印がある、記録の JSON がこの生値ファイルのものでない、記録が正常に終わっていない。
+- 校正に使える点が 3 個未満のとき、`--check` に指定した確認用の印が判定 OK でないときは、ファイルを書きません。最大残差が 3 mmHg を超えるとき、確認点の差が ±5 mmHg を超えるときも書きませんが、この2つだけは `--force` で外せます。これらの目安は研究室で決めた値です。
+- チャンネル番号は記録の JSON から、`valid_from` は使った印のうち最初の日付から、自動で入ります。出力先がすでにあるときは `--overwrite` が必要です。
+- `verify` は、校正付きの記録の `Beat Sys/Dia`（印の前後 2.5 秒の中央値）を画面値と比べます。前後に有効な拍が 3 拍以上（印の前と後の両方に）必要で、無効な拍が混ざる印や、生値ストリームで見て波形の停止・読み取りの欠落を含む印は不合格にします。beats CSV が記録の JSON の `beats_csv_sha256` と一致しないときは止まります。`--calibration` に校正ファイルを渡すと、記録に使われたものと同じファイルかをハッシュで確かめます。
+- `build` と `verify` が受け付ける記録は、JSON の `status` が `completed` か `terminated:…` のものだけです（`running` や `error` は受け付けません）。
+
+手順の詳細は Obsidian の `RealTime-IBI&BP/CNAP_校正点の測り方_手順書_20261124.md` にあります。
+
 ハードウェア側で直すなら、分圧の後にオペアンプのボルテージフォロワを入れて、AD の入力負荷を切り離します。その場合も校正はやり直します。
 
 ### 使い方
