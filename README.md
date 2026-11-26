@@ -84,10 +84,10 @@ python realtime_capture.py --session-id calib_YYYYMMDD --bp-wave-index 2 --sys-i
 python calibration_helper.py mark --session calib_YYYYMMDD
 
 # 3. 記録を止めたあと、校正ファイルを作る（--check の印は校正に使わず確認に回す）
-python calibration_helper.py build --session calib_YYYYMMDD --check 5 --out calibration_YYYYMMDD.json
+python calibration_helper.py build --session calib_YYYYMMDD --check 5 --out calibrations/calibration_YYYYMMDD.json
 
 # 4. --calibration を付けて確認の記録を取り、2. と同じく印を付けてから比べる
-python calibration_helper.py verify --session calibcheck_YYYYMMDD --calibration calibration_YYYYMMDD.json
+python calibration_helper.py verify --session calibcheck_YYYYMMDD --calibration calibrations/calibration_YYYYMMDD.json
 ```
 
 - 印は `captures/<session>/<session>_screen_marks.csv` に保存されます。時刻は Enter を押した瞬間のもので、値を打ち込む時間は含みません。時刻を記録するときは Enter だけを押します（文字を入れると受け付けません）。
@@ -108,7 +108,7 @@ python calibration_helper.py verify --session calibcheck_YYYYMMDD --calibration 
 ### 使い方
 
 ```bash
-python realtime_capture.py --calibration calibration_YYYYMMDD.json \
+python realtime_capture.py --calibration calibrations/calibration_YYYYMMDD.json \
   --bp-wave-index 2 --sys-index 1 --dia-index 0 --map-index 3 --co-index 4 \
   --mean-source sys-dia --activity-min-std-raw 1.0 --activity-min-range-raw 4.0
 ```
@@ -117,14 +117,14 @@ python realtime_capture.py --calibration calibration_YYYYMMDD.json \
 - 校正ファイルのパス、SHA-256、各チャンネルの係数は、セッションの JSON の `calibration` に残ります。各チャンネルがどちらの換算かは、JSON の `bp_wave_channel` などの `conversion` にあります。
 - CSV の `Beat Pressure Conversion` 列は、`Beat Sys/Mean/Dia/PP` の換算が `calibrated`（校正済み）か `full_scale`（比例式）かを示します。校正していないチャンネル（例: `BP waveform [mmHg]`）は、この列が `calibrated` でも比例式のままです。
 - `--calibration` を付けずに起動すると、比例式を使っている旨の警告が出ます。
-- スマホと同時に記録するときは、`Analysis/run_realtime_session.py --cnap-calibration <校正ファイル>` で渡します。起動側は、CNAP が起動時の検査（ロック、AD 変換器、校正ファイル）を通って `[beat] session started_at=` を出すまで待ちます。それまでスマホの記録は始めません。CNAP が起動に失敗したら、スマホ側も止めて終了します。
+- スマホと同時に記録するときは、`Analysis/measurement/session.py --cnap-calibration <校正ファイル>` で渡します。起動側は、CNAP が起動時の検査（ロック、AD 変換器、校正ファイル）を通って `[beat] session started_at=` を出すまで待ちます。それまでスマホの記録は始めません。CNAP が起動に失敗したら、スマホ側も止めて終了します。
 - 起動側は CNAP を `--take-over` 付きで起動します。前のセッションの CNAP が残っていれば、SIGTERM で止め、ファイルを書き終えるのを待ってから新しい記録を始めます。
 - 記録中に CNAP が自分で終了したら（USB が抜けた、など）、起動側は警告を出してセッションを止め、それまでのファイルを保存します。スマホだけで記録が続くことはありません。
 
 ### 過去の CSV を校正し直す
 
 ```bash
-python recalibrate_beats.py --calibration calibration_YYYYMMDD.json captures/<session>/<session>_beats.csv
+python recalibrate_beats.py --calibration calibrations/calibration_YYYYMMDD.json captures/<session>/<session>_beats.csv
 ```
 
 - 再計算できるのは `Beat Mean Source = sys-dia` の行だけです。`SYS Raw` / `DIA Raw` から換算し直します。この列は拍平均を整数に丸めた値なので、最大 0.5 count の丸め誤差があります。raw が 0〜1023 の外にある行は値を空にして、`sys-dia-invalid-raw` と書きます。
