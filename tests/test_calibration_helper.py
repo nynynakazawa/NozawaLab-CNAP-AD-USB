@@ -194,6 +194,27 @@ class BuildTests(HelperTestCase):
         self.assertIn("確認 #5", log)
         self.assertNotIn("差が大きい", log)
 
+    def test_shared_line_needs_only_one_mark_and_a_real_pulse_pressure(self):
+        start = self.record("calib")
+        write_marks(ch.marks_path(self.captures, "calib"), start, [(8, *screen_for(8), "安静")])
+        code, log = self.build("calib")
+        self.assertEqual(code, 1)  # one mark is not enough for separate lines
+        code, log = self.build("calib", "--shared", "--min-points", "1", "--force", "--overwrite")
+        self.assertEqual(code, 0, log)
+        self.assertIn("共通の直線", log)
+        payload = json.loads((self.base / "cal.json").read_text())
+        self.assertEqual(payload["channels"]["sys"]["points"], payload["channels"]["dia"]["points"])
+        self.assertEqual(len(payload["channels"]["sys"]["points"]), 2)
+        cal = ch.load_calibration(self.base / "cal.json")
+        self.assertEqual(cal.get("sys").scale_mmhg_per_raw, cal.get("dia").scale_mmhg_per_raw)
+        write_marks(ch.marks_path(self.captures, "calib"), start, [(8, 89, 84, "読み違い")])
+        code, log = self.build("calib", "--shared", "--min-points", "1", "--overwrite")
+        self.assertEqual(code, 1)
+        self.assertIn("差が 5 mmHg", log)
+        code, log = self.build("calib", "--min-points", "1")
+        self.assertEqual(code, 1)
+        self.assertIn("--shared", log)
+
     def test_build_refuses_too_few_points_large_residual_and_bad_holdout(self):
         start = self.record("calib")
         marks = ch.marks_path(self.captures, "calib")
@@ -230,7 +251,7 @@ class BuildTests(HelperTestCase):
         code, log = self.build("calib", out_name="CNAP/captures/calib/calib_raw.csv")
         self.assertEqual(code, 1)
         self.assertIn("入力のファイルと同じ", log)
-        for bad in (["--window-s", "0"], ["--window-s", "nan"], ["--tolerance-mmhg", "inf"], ["--min-points", "1"]):
+        for bad in (["--window-s", "0"], ["--window-s", "nan"], ["--tolerance-mmhg", "inf"], ["--min-points", "0"]):
             with self.subTest(bad=bad), mock.patch("sys.stderr", io.StringIO()):
                 with self.assertRaises(SystemExit):
                     ch.build_parser().parse_args(["build", "--session", "s", "--out", "x", *bad])

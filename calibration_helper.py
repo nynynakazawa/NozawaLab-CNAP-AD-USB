@@ -450,6 +450,47 @@ def publish_no_clobber(temporary: Path, output: Path, overwrite: bool) -> None:
     temporary.unlink()
 
 
+MIN_SHARED_SCREEN_PP_MMHG = 15.0
+MIN_SHARED_RAW_DIFF = 5.0
+
+
+def shared_channels(fit_rows: list, sys_index: int, dia_index: int, out: Any) -> dict[str, Any]:
+    """One line for both pressure channels, from the SYS and the DIA pair of every mark.
+
+    The SYS and DIA analog outputs carry the same CNAP scaling through identical
+    dividers into the same AD converter, so one mark already gives two points
+    (raw SYS -> screen SYS, raw DIA -> screen DIA) on that common line. This is the
+    "easy" calibration: it needs no blood-pressure change between marks, at the
+    cost of assuming the two channels match.
+    """
+    points = []
+    for r in fit_rows:
+        screen_pp = r.mark["screen_sys"] - r.mark["screen_dia"]
+        raw_diff = r.sys_median - r.dia_median
+        if screen_pp < MIN_SHARED_SCREEN_PP_MMHG:
+            raise HelperError(
+                f"印 {r.mark['mark']}: 画面の SYS と DIA の差が {screen_pp:g} mmHg しかありません。"
+                f"{MIN_SHARED_SCREEN_PP_MMHG:g} mmHg 以上の、画面の SYS と DIA を入れ直してください"
+            )
+        if raw_diff < MIN_SHARED_RAW_DIFF:
+            raise HelperError(
+                f"印 {r.mark['mark']}: SYS と DIA の raw の差が {raw_diff:.1f} しかなく、直線を決められません"
+                "（CNAP の出力か配線を確かめてください）"
+            )
+        note = f"mark {r.mark['mark']} {r.mark['time']} {r.mark['note']}".strip()
+        points.append({"raw": round(r.sys_median, 3), "mmhg": r.mark["screen_sys"], "note": f"SYS {note}"})
+        points.append({"raw": round(r.dia_median, 3), "mmhg": r.mark["screen_dia"], "note": f"DIA {note}"})
+    print(
+        f"[build] SYS と DIA に共通の直線を当てます（{len(fit_rows)} 点から {len(points)} 組）。"
+        "2つの出力の換算が同じだと仮定しています",
+        file=out,
+    )
+    return {
+        "sys": {"channel_index": sys_index, "points": points, "note": "shared SYS/DIA line (easy calibration)"},
+        "dia": {"channel_index": dia_index, "points": points, "note": "shared SYS/DIA line (easy calibration)"},
+    }
+
+
 def run_build(args: argparse.Namespace, out: Any = sys.stdout) -> int:
     try:
         return _run_build(args, out)
@@ -500,6 +541,8 @@ def _run_build(args: argparse.Namespace, out: Any) -> int:
         )
     fit_rows = [r for r in summaries if r.problem is None and r.mark["mark"] not in check]
     check_rows = [r for r in summaries if r.mark["mark"] in check]
+    if not args.shared and args.min_points < 2:
+        raise HelperError("SYS と DIA を別々に当てるときは --min-points を 2 以上にしてください（1点で作るなら --shared）")
     if len(fit_rows) < args.min_points:
         raise HelperError(
             f"校正に使える点が {len(fit_rows)} 個しかありません（{args.min_points} 個以上必要）。判定が OK でない点を取り直してください"
@@ -508,7 +551,9 @@ def _run_build(args: argparse.Namespace, out: Any) -> int:
         print("[build] 注意: 点が2つなので直線は必ず通り、残差では誤差を確かめられません。確認点の差だけが手がかりです", file=out)
 
     channels: dict[str, Any] = {}
-    for key, index, raw_attr, screen_key in (
+    if args.shared:
+        channels = shared_channels(fit_rows, sys_index, dia_index, out)
+    for key, index, raw_attr, screen_key in () if args.shared else (
         ("sys", sys_index, "sys_median", "screen_sys"),
         ("dia", dia_index, "dia_median", "screen_dia"),
     ):
@@ -704,8 +749,8 @@ def positive_int(text: str) -> int:
 
 def min_points_type(text: str) -> int:
     value = int(text)
-    if value < 2:
-        raise argparse.ArgumentTypeError("2 以上を指定してください")
+    if value < 1:
+        raise argparse.ArgumentTypeError("1 以上を指定してください")
     return value
 
 
@@ -733,6 +778,8 @@ def build_parser() -> argparse.ArgumentParser:
     build.add_argument("--max-residual-mmhg", type=nonnegative_float, default=DEFAULT_MAX_RESIDUAL_MMHG)
     build.add_argument("--tolerance-mmhg", type=nonnegative_float, default=DEFAULT_TOLERANCE_MMHG)
     build.add_argument("--overwrite", action="store_true")
+    build.add_argument("--shared", action="store_true",
+                       help="SYS と DIA に共通の直線を当てる（1点の SYS/DIA の2組から作れる。かんたん校正）")
     build.add_argument("--force", action="store_true",
                        help="残差と確認点の目安を満たさなくても書き出す（点の数の下限は外せない）")
 
