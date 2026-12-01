@@ -450,7 +450,11 @@ def publish_no_clobber(temporary: Path, output: Path, overwrite: bool) -> None:
     temporary.unlink()
 
 
-MIN_SHARED_SCREEN_PP_MMHG = 15.0
+# Below this the SYS and DIA readings are almost certainly a misread (e.g. the same
+# value twice). Narrow pulse pressures of 5-15 mmHg do occur, so they are used, with
+# a note that the slope from such a mark is less certain.
+MIN_SHARED_SCREEN_PP_MMHG = 5.0
+NARROW_SCREEN_PP_MMHG = 15.0
 MIN_SHARED_RAW_DIFF = 5.0
 
 
@@ -476,6 +480,12 @@ def shared_channels(fit_rows: list, sys_index: int, dia_index: int, out: Any) ->
             raise HelperError(
                 f"印 {r.mark['mark']}: SYS と DIA の raw の差が {raw_diff:.1f} しかなく、直線を決められません"
                 "（CNAP の出力か配線を確かめてください）"
+            )
+        if screen_pp < NARROW_SCREEN_PP_MMHG:
+            print(
+                f"[build] 注意: 印 {r.mark['mark']} は SYS と DIA の差が {screen_pp:g} mmHg と小さく、"
+                "この点から決まる傾きは誤差が大きくなります。差の大きい点も足すと安定します",
+                file=out,
             )
         note = f"mark {r.mark['mark']} {r.mark['time']} {r.mark['note']}".strip()
         points.append({"raw": round(r.sys_median, 3), "mmhg": r.mark["screen_sys"], "note": f"SYS {note}"})
