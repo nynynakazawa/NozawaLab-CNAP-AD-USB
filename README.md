@@ -294,7 +294,8 @@ CSV には少なくとも次の列が入ります。
 
 - `CNAP/captures/<session_id>/<session_id>_beats.csv`
 - `CNAP/captures/<session_id>/<session_id>_beats.json`
-- `CNAP/captures/<session_id>/<session_id>_raw.csv`: 100 Hz の全サンプルの生値（`--no-raw-stream` で無効）。列は `sample_index, epoch_ns, monotonic_ns, recording, segment, ad_timeout, bp_wave_raw, map_raw, co_raw, sys_raw, dia_raw`
+  - 拍ごとの CSV の末尾には、2026-12 から次の列を足しています: `IBI [ms]`、`Wave Max/Min/Mean [mmHg]`（BP 波形チャンネルの、その拍の最大・最小・平均。波形チャンネルを校正していなければ、その目盛りのまま）、`Wave dP/dt max [mmHg/s]`（立ち上がりの最大傾き）、`SV [mL]`（CO / HR。CO 出力の換算は公称値なので、目安です）。既存の列の順は変えていません。
+- `CNAP/captures/<session_id>/<session_id>_raw.csv`: 100 Hz の全サンプルの生値（`--no-raw-stream` で無効）。列は `sample_index, epoch_ns, monotonic_ns, recording, segment, ad_timeout, bp_wave_raw, map_raw, co_raw, sys_raw, dia_raw`。役割を割り当てていない AD 入力（いまの配線では ch5）も `ch<番号>_raw` として末尾に残します（2026-12〜）
 - `Analysis/Data/pdp/realtime_aux/<session_id>/...`（上の3つの写し）。いったん一時ファイルに写してから名前を付け替えるので、途中で失敗しても、書きかけのファイルが正式な名前で残ることはありません。写しに失敗したときは、ローカルの JSON に `archive_error` が残ります。その場合、Analysis 側はローカルの CSV を使います。
 
 JSON の `status` は、開始時に `running` です。終了時に `completed`（`--duration` 到達か Ctrl+C）、`terminated:SIGTERM`、`terminated:SIGHUP`、`error` のいずれかに書き換わります。SIGTERM・SIGHUP（ターミナルを閉じた場合を含む）・例外で止まっても、CSV と JSON を閉じてから Analysis 側へ写します。

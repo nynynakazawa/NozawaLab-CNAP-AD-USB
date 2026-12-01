@@ -31,6 +31,9 @@ DEFAULT_MAX_BEAT_INTERVAL_S = 2.0
 DEFAULT_AD_READ_RETRIES = 3
 DEFAULT_AD_RETRY_SLEEP_S = 0.03
 DEFAULT_RAW_FLUSH_EVERY = 100
+# Live waveform lines for the console: every 0.5 s, every 2nd sample (50 Hz).
+WAVE_PRINT_EVERY_SAMPLES = 50
+WAVE_PRINT_DECIMATE = 2
 DEFAULT_TAKEOVER_WAIT_S = 30.0
 LOCK_FILENAME = ".realtime_capture.lock"
 
@@ -814,6 +817,13 @@ BEAT_FIELDNAMES = [
     "記録区間",
     "区間開始時刻",
     "Beat Pressure Conversion",
+    # Appended 2026-12: everything else the analog outputs give per beat.
+    "IBI [ms]",
+    "Wave Max [mmHg]",
+    "Wave Min [mmHg]",
+    "Wave Mean [mmHg]",
+    "Wave dP/dt max [mmHg/s]",
+    "SV [mL]",
 ]
 
 RAW_STREAM_FIELDNAMES = [
@@ -917,6 +927,28 @@ def mean_or_none(values: list[float]) -> float | None:
     return statistics.fmean(values) if values else None
 
 
+def waveform_beat_extras(
+    bp_interval_values: list[float], interval_s: float, co_lpm: float | None, sample_rate_hz: float,
+) -> dict[str, float | None]:
+    """Per-beat values derived from the BP waveform and the CO output.
+
+    The waveform channel's offset is not calibrated unless bp_wave is in the
+    calibration file, so Wave Max/Min/Mean are on that channel's own scale.
+    SV is CO / HR; it is only as good as the CO analog output.
+    """
+    hr = 60.0 / interval_s if interval_s > 0 else None
+    slopes = [b - a for a, b in zip(bp_interval_values, bp_interval_values[1:])]
+    sv = co_lpm * 1000.0 / hr if co_lpm is not None and hr and co_lpm > 0 else None
+    return {
+        "IBI [ms]": interval_s * 1000.0 if interval_s > 0 else None,
+        "Wave Max [mmHg]": max(bp_interval_values) if bp_interval_values else None,
+        "Wave Min [mmHg]": min(bp_interval_values) if bp_interval_values else None,
+        "Wave Mean [mmHg]": statistics.fmean(bp_interval_values) if bp_interval_values else None,
+        "Wave dP/dt max [mmHg/s]": max(slopes) * sample_rate_hz if slopes else None,
+        "SV [mL]": sv,
+    }
+
+
 def run_logger(root: Path, args: argparse.Namespace, device: TUSBAdapio) -> int:
     calibration = load_calibration_from_args(args)
     check_calibration_coverage(calibration, args)
@@ -927,6 +959,14 @@ def run_logger(root: Path, args: argparse.Namespace, device: TUSBAdapio) -> int:
     dia_channel = pressure_channel(args.dia_index, "DIA", "dia", args, calibration)
     if args.mean_source == "sys-dia" and (sys_channel is None or dia_channel is None):
         raise ValueError("--mean-source sys-dia requires --sys-index and --dia-index")
+    # Record every AD input, including ones no role is assigned to, so nothing
+    # the CNAP analog outputs carry is lost (raw only; no conversion is assumed).
+    assigned = {c.index for c in (bp_wave_channel, map_channel, co_channel, sys_channel, dia_channel) if c is not None}
+    spare_channels = [
+        ChannelSpec(index=i, label=f"AUX{i}", unit="raw", scale=1.0, conversion="raw")
+        for i in range(getattr(device, "ADC_CHANNEL_COUNT", 0)) if i not in assigned
+    ]
+    raw_fieldnames = RAW_STREAM_FIELDNAMES + [f"ch{c.index}_raw" for c in spare_channels]
     beat_channels = {
         "sys-dia": (sys_channel, dia_channel),
         "map": (map_channel, bp_wave_channel),
@@ -988,6 +1028,8 @@ def run_logger(root: Path, args: argparse.Namespace, device: TUSBAdapio) -> int:
     process_start_mono_ns = time.monotonic_ns()
     bp_value = map_value = co_value = None
     bp_raw = map_raw = co_raw = None
+    wave_buffer: list[str] = []
+    wave_started_at = ""
 
     device_summary = asdict(device.summary())
     metadata: dict[str, Any] = {
@@ -1005,6 +1047,7 @@ def run_logger(root: Path, args: argparse.Namespace, device: TUSBAdapio) -> int:
         "co_channel": asdict(co_channel),
         "sys_channel": asdict(sys_channel) if sys_channel is not None else None,
         "dia_channel": asdict(dia_channel) if dia_channel is not None else None,
+        "spare_channels": [asdict(c) for c in spare_channels],
         "mean_source": args.mean_source,
         "beat_pressure_conversion": beat_conversion,
         "pressure_full_scale_mmhg": args.pressure_full_scale_mmhg,
@@ -1067,7 +1110,7 @@ def run_logger(root: Path, args: argparse.Namespace, device: TUSBAdapio) -> int:
             raw_writer = None
             if raw_stream_path is not None:
                 raw_handle = raw_stream_path.open("w", newline="", encoding="utf-8")
-                raw_writer = csv.DictWriter(raw_handle, fieldnames=RAW_STREAM_FIELDNAMES)
+                raw_writer = csv.DictWriter(raw_handle, fieldnames=raw_fieldnames, restval="")
                 raw_writer.writeheader()
             print(
                 f"[beat] session started_at={started_at} "
@@ -1122,7 +1165,7 @@ def run_logger(root: Path, args: argparse.Namespace, device: TUSBAdapio) -> int:
                 try:
                     scan = read_channel_scan_with_retries(
                         device,
-                        [bp_wave_channel, map_channel, co_channel, sys_channel, dia_channel],
+                        [bp_wave_channel, map_channel, co_channel, sys_channel, dia_channel, *spare_channels],
                         retries=max(0, int(args.ad_read_retries)),
                         retry_sleep_s=max(0.0, float(args.ad_retry_sleep_s)),
                         should_stop=stop_request.requested,
@@ -1188,6 +1231,7 @@ def run_logger(root: Path, args: argparse.Namespace, device: TUSBAdapio) -> int:
                                 "co_raw": late.get("CO", ""),
                                 "sys_raw": late.get("SYS", ""),
                                 "dia_raw": late.get("DIA", ""),
+                                **{f"ch{c.index}_raw": late.get(c.label, "") for c in spare_channels},
                             }
                         )
                     sample_count += 1
@@ -1235,6 +1279,16 @@ def run_logger(root: Path, args: argparse.Namespace, device: TUSBAdapio) -> int:
                 raw_history.append(bp_raw)
                 if map_raw is not None:
                     map_raw_history.append(map_raw)
+                if sample_count % WAVE_PRINT_DECIMATE == 0:
+                    if not wave_buffer:
+                        wave_started_at = wall_time_iso
+                    wave_buffer.append(f"{bp_value:.1f}")
+                if sample_count % WAVE_PRINT_EVERY_SAMPLES == 0 and wave_buffer:
+                    print(
+                        f"[wave] start={wave_started_at} hz={DEFAULT_SAMPLE_RATE_HZ / WAVE_PRINT_DECIMATE:g} "
+                        f"v={','.join(wave_buffer)}"
+                    )
+                    wave_buffer.clear()
 
                 is_active = activity_window_is_valid(
                     list(raw_history),
@@ -1324,6 +1378,7 @@ def run_logger(root: Path, args: argparse.Namespace, device: TUSBAdapio) -> int:
                             "co_raw": "" if co_raw is None else co_raw,
                             "sys_raw": "" if sys_raw is None else sys_raw,
                             "dia_raw": "" if dia_raw is None else dia_raw,
+                            **{f"ch{c.index}_raw": scan[c.label][0] for c in spare_channels if scan.get(c.label)},
                         }
                     )
                     if sample_count % DEFAULT_RAW_FLUSH_EVERY == 0:
@@ -1412,6 +1467,12 @@ def run_logger(root: Path, args: argparse.Namespace, device: TUSBAdapio) -> int:
                                     "記録区間": segment_index,
                                     "区間開始時刻": segment_started_at,
                                     "Beat Pressure Conversion": beat_conversion,
+                                    **{
+                                        key: format_optional_value(value)
+                                        for key, value in waveform_beat_extras(
+                                            bp_interval_values, interval_s, co_value_for_row, DEFAULT_SAMPLE_RATE_HZ,
+                                        ).items()
+                                    },
                                 }
                                 writer.writerow(row)
                                 handle.flush()
@@ -1430,7 +1491,11 @@ def run_logger(root: Path, args: argparse.Namespace, device: TUSBAdapio) -> int:
                                     f"Dia={row['Beat Dia [mmHg]']} "
                                     f"PP={row['Beat PP [mmHg]']} "
                                     f"mean_source={mean_source} "
-                                    f"HR={row['Beat HR [bpm]']}"
+                                    f"HR={row['Beat HR [bpm]']} "
+                                    f"IBI={row['IBI [ms]']} "
+                                    f"SV={row['SV [mL]']} "
+                                    f"dPdt={row['Wave dP/dt max [mmHg/s]']} "
+                                    f"WaveMean={row['Wave Mean [mmHg]']}"
                                 )
                     last_peak_sample_index = peak_sample["sample_index"]
                     last_peak_elapsed_s = peak_sample["elapsed_s"]
