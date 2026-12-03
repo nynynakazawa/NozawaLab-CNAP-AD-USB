@@ -1,0 +1,66 @@
+{
+  "description": "研究室の CNAP の既定の校正（2026-12-01、コンソールのかんたん校正で画面の値5点から作成。最大残差 SYS 5.9・DIA 7.9 mmHg）。配線か CNAP の Analog Out の設定を変えたら作り直す",
+  "valid_from": "2026-12-01",
+  "channels": {
+    "sys": {
+      "channel_index": 1,
+      "points": [
+        {
+          "raw": 532.0,
+          "mmhg": 122.0,
+          "note": "mark 1"
+        },
+        {
+          "raw": 516.0,
+          "mmhg": 116.0,
+          "note": "mark 2"
+        },
+        {
+          "raw": 511.0,
+          "mmhg": 108.0,
+          "note": "mark 3"
+        },
+        {
+          "raw": 493.0,
+          "mmhg": 112.0,
+          "note": "mark 4"
+        },
+        {
+          "raw": 465.0,
+          "mmhg": 93.0,
+          "note": "mark 5"
+        }
+      ]
+    },
+    "dia": {
+      "channel_index": 0,
+      "points": [
+        {
+          "raw": 472.0,
+          "mmhg": 99.0,
+          "note": "mark 1"
+        },
+        {
+          "raw": 458.0,
+          "mmhg": 97.0,
+          "note": "mark 2"
+        },
+        {
+          "raw": 451.0,
+          "mmhg": 82.0,
+          "note": "mark 3"
+        },
+        {
+          "raw": 449.0,
+          "mmhg": 93.0,
+          "note": "mark 4"
+        },
+        {
+          "raw": 420.0,
+          "mmhg": 76.0,
+          "note": "mark 5"
+        }
+      ]
+    }
+  }
+}
