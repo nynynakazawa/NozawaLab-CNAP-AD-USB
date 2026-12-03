@@ -3,7 +3,7 @@
 このディレクトリでは、通常はこれだけで動きます。
 
 ```bash
-cd "/Users/nakazawa/Desktop/Nozawa_Lab/RealTime-IBI&BP/CNAP"
+cd CNAP  # このリポジトリを置いた場所
 python realtime_capture.py
 ```
 
@@ -311,7 +311,7 @@ A/D の読み取りがタイムアウトしたとき、範囲外（0〜1023 の�
 ## 準備
 
 ```bash
-cd "/Users/nakazawa/Desktop/Nozawa_Lab/RealTime-IBI&BP/CNAP"
+cd CNAP  # このリポジトリを置いた場所
 python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install -r requirements.txt
